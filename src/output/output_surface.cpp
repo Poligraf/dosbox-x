@@ -14,6 +14,76 @@
 
 using namespace std;
 
+#if defined(PANDORY_DX) && defined(C_SDL2)
+# include "pandory_gpu.h"
+extern bool pandory_no_window_surface;      /* sdlmain.cpp: GFX_SetSDLWindowMode must not fetch the window surface */
+static bool pdx_gpu_on = false;             /* the picture goes through pgpu (the renderer), not through the window surface */
+static SDL_Surface *pdx_surf = NULL;        /* off-screen frame buffer the emulation draws into (ABGR8888) */
+static bool pdx_first = true;
+static bool pdx_ui = false;                 /* the configuration tool or the mapper is up: it owns the window surface */
+
+/* The configuration tool, the mapper and the message boxes draw into the window surface: stop the GPU path first. */
+void Pandory_GpuSuspend(void) {
+    pgpu::Destroy();
+    pdx_gpu_on = false;
+    pandory_no_window_surface = false;
+    if (pdx_surf != NULL && sdl.surface == pdx_surf) sdl.surface = NULL;
+    if (pdx_surf != NULL) { SDL_FreeSurface(pdx_surf); pdx_surf = NULL; }
+}
+
+/* called when the configuration tool or the mapper starts, and by GFX_RestoreMode when they hand the screen back */
+void Pandory_UiBegin(void) {
+    Pandory_GpuSuspend();
+    pdx_ui = true;
+    /* the tool draws into the window surface and reads sdl.surface at once */
+    if (sdl.window != NULL) sdl.surface = SDL_GetWindowSurface(sdl.window);
+}
+void Pandory_UiEnd(void) { pdx_ui = false; }
+
+static Bitu Pandory_GpuSetSize() {
+    Pandory_GpuSuspend();
+    if (pdx_ui || !pgpu::Wanted()) return 0;
+
+    int fw = 640, fh = 480;
+    if (GFX_IsFullscreen() && sdl.desktop.full.fixed) { fw = sdl.desktop.full.width; fh = sdl.desktop.full.height; }
+    pandory_no_window_surface = true;
+    SDL_Window *win = GFX_SetSDLWindowMode((uint16_t)fw, (uint16_t)fh, SCREEN_SURFACE);
+    pandory_no_window_surface = false;
+    if (win == NULL) return 0;
+    sdl.window = win;
+
+    int ww = 0, wh = 0;
+    SDL_GetWindowSize(win, &ww, &wh);
+    if (ww <= 0 || wh <= 0) { ww = fw; wh = fh; }
+
+    /* the picture keeps the source's display aspect (4:3 for the usual DOS modes) and is centred; the GPU scales it */
+    double aspect = render.aspect ? sdl.srcAspect.xToY : (double)sdl.draw.width / (double)sdl.draw.height;
+    if (aspect < 0.2 || aspect > 5.0) aspect = 4.0 / 3.0;
+    SDL_Rect dst;
+    dst.h = wh; dst.w = (int)floor(wh * aspect + 0.5);
+    if (dst.w > ww) { dst.w = ww; dst.h = (int)floor(ww / aspect + 0.5); }
+    dst.x = (ww - dst.w) / 2; dst.y = (wh - dst.h) / 2;
+
+    pdx_surf = SDL_CreateRGBSurfaceWithFormat(0, (int)sdl.draw.width, (int)sdl.draw.height, 32, SDL_PIXELFORMAT_ABGR8888);
+    if (pdx_surf == NULL) return 0;
+    SDL_FillRect(pdx_surf, NULL, SDL_MapRGB(pdx_surf->format, 0, 0, 0));
+    if (!pgpu::Create(win, (int)sdl.draw.width, (int)sdl.draw.height, dst)) {
+        SDL_FreeSurface(pdx_surf); pdx_surf = NULL;
+        return 0;
+    }
+    sdl.surface = pdx_surf;
+    sdl.clip.x = 0; sdl.clip.y = 0; sdl.clip.w = (int)sdl.draw.width; sdl.clip.h = (int)sdl.draw.height;
+    sdl.window_too_small = false;
+    sdl.deferred_resize = false;
+    sdl.must_redraw_all = true;
+    pdx_first = true;
+    pdx_gpu_on = true;
+    fprintf(stderr, "output: gpu, picture %dx%d (aspect %.3f) in a %dx%d screen -> %d,%d %dx%d\n", (int)sdl.draw.width, (int)sdl.draw.height,
+            aspect, ww, wh, dst.x, dst.y, dst.w, dst.h);
+    return GFX_CAN_32;
+}
+#endif
+
 extern Bitu frames;
 extern Bitu userResizeWindowWidth;
 extern Bitu userResizeWindowHeight;
@@ -44,7 +114,11 @@ void OUTPUT_SURFACE_Initialize()
 void OUTPUT_SURFACE_Select()
 {
     sdl.desktop.want_type = SCREEN_SURFACE;
+#if defined(PANDORY_DX) && defined(C_SDL2)
+    render.aspectOffload = pgpu::Wanted();      /* the GPU stretches to 4:3; without it the render code does it */
+#else
     render.aspectOffload = false;
+#endif
 
 #if defined(WIN32) && !defined(C_SDL2) && defined(SDL_DOSBOX_X_SPECIAL)
     SDL1_hax_inhibit_WM_PAINT = 0;
@@ -57,6 +131,17 @@ Bitu OUTPUT_SURFACE_SetSize()
     Bitu bpp = 0;
     Bitu retFlags = 0;
     (void)bpp;
+
+#if defined(PANDORY_DX)
+    {
+        Bitu gpuFlags = Pandory_GpuSetSize();
+        if (gpuFlags) return gpuFlags;
+        if (pgpu::Wanted() && !pdx_ui) {
+            fprintf(stderr, "output: gpu path failed, using the window surface (set DOSBOXX_GPU=0 to skip the attempt)\n");
+            render.aspectOffload = false;
+        }
+    }
+#endif
 
     SDL_SetWindowMinimumSize(sdl.window, 1, 1); /* NTS: 0 x 0 is not valid */
 
@@ -230,6 +315,14 @@ Bitu OUTPUT_SURFACE_SetSize()
         sdl.window_too_small = true;
     else
         sdl.window_too_small = false;
+#if defined(PANDORY_DX)
+    /* playbook 10.1: the surface output never scales, so a picture wider or taller than the 640x480 screen is not drawn */
+    if (sdl.window_too_small)
+        fprintf(stderr, "output: picture %dx%d does not fit the %dx%d screen, nothing is drawn for this mode\n",
+                (int)(sdl.clip.x+sdl.clip.w), (int)(sdl.clip.y+sdl.clip.h), (int)sdl.surface->w, (int)sdl.surface->h);
+    else
+        fprintf(stderr, "output: picture %dx%d in a %dx%d screen\n", (int)sdl.clip.w, (int)sdl.clip.h, (int)sdl.surface->w, (int)sdl.surface->h);
+#endif
 
     sdl.deferred_resize = false;
     sdl.must_redraw_all = true;
@@ -598,6 +691,14 @@ retry:
 
 bool OUTPUT_SURFACE_StartUpdate(uint8_t* &pixels, Bitu &pitch)
 {
+#if defined(PANDORY_DX) && defined(C_SDL2)
+    if (pdx_gpu_on) {
+        pixels = (uint8_t *)pdx_surf->pixels;
+        pitch = (Bitu)pdx_surf->pitch;
+        sdl.updating = true;
+        return true;
+    }
+#endif
 #if C_XBRZ
     if (sdl_xbrz.enable && sdl_xbrz.scale_on)
     {
@@ -642,6 +743,16 @@ bool OUTPUT_SURFACE_StartUpdate(uint8_t* &pixels, Bitu &pitch)
 
 void OUTPUT_SURFACE_EndUpdate(const uint16_t *changedLines)
 {
+#if defined(PANDORY_DX) && defined(C_SDL2)
+    if (pdx_gpu_on) {
+        /* nothing changed since the last picture: no upload, no draw, no present */
+        if (!pdx_first && changedLines != NULL && changedLines[0] == sdl.draw.height) return;
+        pdx_first = false;
+        pgpu::Present(pdx_surf->pixels, pdx_surf->pitch);
+        if (!menu.hidecycles && !sdl.desktop.fullscreen) frames++;
+        return;
+    }
+#endif
 #if DOSBOXMENU_TYPE == DOSBOXMENU_SDLDRAW
     GFX_DrawSDLMenu(mainMenu, mainMenu.display_list);
 #endif
@@ -779,5 +890,7 @@ void OUTPUT_SURFACE_EndUpdate(const uint16_t *changedLines)
 
 void OUTPUT_SURFACE_Shutdown()
 {
-    // nothing to shutdown (yet?)
+#if defined(PANDORY_DX) && defined(C_SDL2)
+    Pandory_GpuSuspend();
+#endif
 }

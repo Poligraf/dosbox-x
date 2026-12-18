@@ -97,7 +97,7 @@ void LinuxX11_OnTop(bool f) {
 #if defined(C_SDL2)
     SDL_Window* GFX_GetSDLWindow(void);
 
-    if (SDL_GetWindowWMInfo(GFX_GetSDLWindow(),&wminfo) >= 0) {
+    if (GFX_GetSDLWindow() != NULL && SDL_GetWindowWMInfo(GFX_GetSDLWindow(),&wminfo) >= 0) {
     # if C_X11
         if (wminfo.subsystem == SDL_SYSWM_X11 && wminfo.info.x11.display != NULL) {
             Atom wmStateAbove = XInternAtom(wminfo.info.x11.display, "_NET_WM_STATE_ABOVE", 1);
@@ -173,7 +173,7 @@ char *LinuxX11_KeySymName(Uint32 x) {
 #if defined(C_SDL2)
     SDL_Window* GFX_GetSDLWindow(void);
 
-    if (SDL_GetWindowWMInfo(GFX_GetSDLWindow(),&wminfo) >= 0) {
+    if (GFX_GetSDLWindow() != NULL && SDL_GetWindowWMInfo(GFX_GetSDLWindow(),&wminfo) >= 0) {
 # if C_X11
         if (wminfo.subsystem == SDL_SYSWM_X11 && wminfo.info.x11.display != NULL) {
             return XKeysymToString(x);
@@ -249,7 +249,7 @@ unsigned int Linux_GetKeyboardLayout(void) {
 #if defined(C_SDL2)
     SDL_Window* GFX_GetSDLWindow(void);
 
-    if (SDL_GetWindowWMInfo(GFX_GetSDLWindow(),&wminfo) >= 0) {
+    if (GFX_GetSDLWindow() != NULL && SDL_GetWindowWMInfo(GFX_GetSDLWindow(),&wminfo) >= 0) {
 # if C_X11
 #  if C_X11_XKB
 #   if C_X11_EXT_XKBRULES
@@ -351,7 +351,7 @@ void UpdateWindowDimensions_Linux(void) {
 #if defined(C_SDL2)
     SDL_Window* GFX_GetSDLWindow(void);
 
-    if (SDL_GetWindowWMInfo(GFX_GetSDLWindow(),&wminfo) >= 0) {
+    if (GFX_GetSDLWindow() != NULL && SDL_GetWindowWMInfo(GFX_GetSDLWindow(),&wminfo) >= 0) {
 # if C_X11
         if (wminfo.subsystem == SDL_SYSWM_X11 && wminfo.info.x11.display != NULL) {
             XWindowAttributes attr;
@@ -586,7 +586,7 @@ void Linux_GetWindowDPI(ScreenSizeInfo &info) {
 #if defined(C_SDL2)
     SDL_Window* GFX_GetSDLWindow(void);
 
-    if (SDL_GetWindowWMInfo(GFX_GetSDLWindow(),&wminfo) >= 0) {
+    if (GFX_GetSDLWindow() != NULL && SDL_GetWindowWMInfo(GFX_GetSDLWindow(),&wminfo) >= 0) {
 # if C_X11
 		if (wminfo.subsystem == SDL_SYSWM_X11 && wminfo.info.x11.display != NULL) {
             if (Linux_TryXRandrGetDPI(info,wminfo.info.x11.display,wminfo.info.x11.window)) {
@@ -685,7 +685,7 @@ void Linux_GetDesktopResolution(int *width,int *height) {
 #if defined(C_SDL2)
     SDL_Window* GFX_GetSDLWindow(void);
 
-    if (SDL_GetWindowWMInfo(GFX_GetSDLWindow(),&wminfo) >= 0) {
+    if (GFX_GetSDLWindow() != NULL && SDL_GetWindowWMInfo(GFX_GetSDLWindow(),&wminfo) >= 0) {
 # if C_X11
 		if (wminfo.subsystem == SDL_SYSWM_X11 && wminfo.info.x11.display != NULL) {
 			LOG_MSG("GetDesktopResolution reading X11 desktop resolution");

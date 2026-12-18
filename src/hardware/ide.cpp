@@ -56,6 +56,13 @@ static inline unsigned int ide_chs_cylinder(const uint16_t lba[3]) {
     return ((unsigned int)lba[1] & 0xffu) | (((unsigned int)lba[2] & 0xffu) << 8u);
 }
 
+/* GCC 6.3 (Pandory DX toolchain) rejects constexpr members of this non-literal class; no run-time difference. */
+#if defined(PANDORY_DX)
+# define IDE_PACK_CONSTEXPR
+#else
+# define IDE_PACK_CONSTEXPR constexpr
+#endif
+
 struct IDEEventPack {
 #if defined(HX_DOS) || (defined(__MINGW32__) && !defined(__MINGW64_VERSION_MAJOR))
 	IDEEventPack() = default;
@@ -69,15 +76,15 @@ struct IDEEventPack {
 		return (interface << 1u) | device;
 	}
 
-	inline constexpr unsigned int get(void) const {
+	inline IDE_PACK_CONSTEXPR unsigned int get(void) const {
 		return v;
 	}
 
-	inline constexpr unsigned int interface(void) const {
+	inline IDE_PACK_CONSTEXPR unsigned int interface(void) const {
 		return (v >> 1u);
 	}
 
-	inline constexpr unsigned int device(void) const {
+	inline IDE_PACK_CONSTEXPR unsigned int device(void) const {
 		return (v & 1u);
 	}
 

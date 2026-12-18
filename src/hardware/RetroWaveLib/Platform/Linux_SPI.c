@@ -19,7 +19,20 @@
 
 #include "Linux_SPI.h"
 
-#ifdef __linux
+/* Pandory DX: the cabinet has no RetroWave SPI board and the toolchain's kernel headers lack linux/gpio.h:
+ * the SPI driver is replaced by stubs that report failure. */
+#if defined(__linux) && defined(PANDORY_DX)
+
+int retrowave_init_linux_spi(RetroWaveContext *ctx, const char *spi_dev, int cs_gpio_chip, int cs_gpio_line) {
+	(void)ctx; (void)spi_dev; (void)cs_gpio_chip; (void)cs_gpio_line;
+	return -1;
+}
+
+void retrowave_deinit_linux_spi(RetroWaveContext *ctx) {
+	(void)ctx;
+}
+
+#elif defined(__linux)
 
 static const char log_tag[] = "retrowave platform linux_spi";
 

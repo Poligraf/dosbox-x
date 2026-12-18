@@ -4754,6 +4754,21 @@ static void CreateDefaultBinds(void) {
     sprintf(buffer,"jaxis_1_0+ \"stick_1 axis 0 1\" ");CreateStringBind(buffer);
     sprintf(buffer,"jaxis_1_1- \"stick_1 axis 1 0\" ");CreateStringBind(buffer);
     sprintf(buffer,"jaxis_1_1+ \"stick_1 axis 1 1\" ");CreateStringBind(buffer);
+#if defined(PANDORY_DX)
+    /* Pandory DX cabinet: pandory_cabinet.h turns the cabinet buttons into these synthetic key codes. */
+    {
+        static const char * const pandory_ev[] = {
+            "jaxis_0_0-", "jaxis_0_0+", "jaxis_0_1-", "jaxis_0_1+",
+            "jbutton_0_0", "jbutton_0_1", "jbutton_0_2", "jbutton_0_3",
+            "jaxis_1_0-", "jaxis_1_0+", "jaxis_1_1-", "jaxis_1_1+",
+            "jbutton_1_0", "jbutton_1_1"
+        };
+        for (int pi = 0; pi < 14; pi++) {
+            sprintf(buffer, "%s \"key %d\" ", pandory_ev[pi], 480 + pi);
+            CreateStringBind(buffer);
+        }
+    }
+#endif
 
     /* joystick1, hat */
     sprintf(buffer,"jhat_0_0_0 \"stick_0 hat 0 1\" ");CreateStringBind(buffer);
@@ -5286,7 +5301,12 @@ static void CreateBindGroups(void) {
         case JOY_2AXIS:
         default:
             mapper.sticks.stick[mapper.sticks.num_groups++]=new CStickBindGroup(joyno,joyno);
+#if defined(PANDORY_DX)
+            /* no physical sticks here: the second emulated stick is fed by the cabinet's player 2 buttons */
+            if(true) {
+#else
             if((joyno+1U) < mapper.sticks.num) {
+#endif
                 mapper.sticks.stick[mapper.sticks.num_groups++]=new CStickBindGroup(joyno+1U,joyno+1U);
             } else {
                 new CStickBindGroup(joyno+1U,joyno+1U,true);
@@ -5408,6 +5428,9 @@ int GetMapperScaleFactor()
 }
 
 void MAPPER_RunInternal() {
+#if defined(PANDORY_DX) && defined(C_SDL2)
+    { extern void Pandory_UiBegin(void); Pandory_UiBegin(); }
+#endif
     MAPPER_ReleaseAllKeys();
 
 #ifdef DOSBOXMENU_EXTERNALLY_MANAGED

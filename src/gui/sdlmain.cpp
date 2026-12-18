@@ -314,6 +314,8 @@ extern "C" void sdl1_hax_macosx_highdpi_set_enable(const bool enable);
 #endif
 
 #include "sdlmain.h"
+#include "pandory_sdl207.h"
+#include <time.h>
 #include "build_timestamp.h"
 #include "version_string.h"
 
@@ -1805,6 +1807,12 @@ SDL_Window* GFX_GetSDLWindow(void) {
     return sdl.window;
 }
 
+#if defined(PANDORY_DX) && defined(C_SDL2)
+bool pandory_no_window_surface = false;     /* set by the GPU output: the window must stay free for the renderer */
+void Pandory_GpuSuspend(void);
+void Pandory_UiEnd(void);
+#endif
+
 SDL_Window* GFX_SetSDLWindowMode(uint16_t width, uint16_t height, SCREEN_TYPES screenType)
 {
     static SCREEN_TYPES lastType = SCREEN_SURFACE;
@@ -1891,6 +1899,9 @@ SDL_Window* GFX_SetSDLWindowMode(uint16_t width, uint16_t height, SCREEN_TYPES s
                 SDL_SetWindowPosition(sdl.window, saved_x, saved_y); // restore position.
             }
         }
+        #if defined(PANDORY_DX) && defined(C_SDL2)
+        if (!pandory_no_window_surface)
+#endif
         sdl.surface = SDL_GetWindowSurface(sdl.window);
         SDL_GetWindowSize(sdl.window, &currWidth, &currHeight);
         sdl.update_display_contents = ((width == currWidth) && (height == currHeight));
@@ -1947,7 +1958,10 @@ SDL_Window* GFX_SetSDLWindowMode(uint16_t width, uint16_t height, SCREEN_TYPES s
     /* Maybe some requested fullscreen resolution is unsupported? */
     SDL_GetWindowSize(sdl.window, &currWidth, &currHeight);
     sdl.update_display_contents = ((width == currWidth) && (height == currHeight));
-    sdl.surface = SDL_GetWindowSurface(sdl.window);
+    #if defined(PANDORY_DX) && defined(C_SDL2)
+        if (!pandory_no_window_surface)
+#endif
+        sdl.surface = SDL_GetWindowSurface(sdl.window);
 
     currentWindowWidth = currWidth;
     currentWindowHeight = currHeight;
@@ -1975,6 +1989,9 @@ void GFX_SetResizeable(bool enable) {
 // Used for the mapper UI and more: Creates a fullscreen window with desktop res
 // on Android, and a non-fullscreen window with the input dimensions otherwise.
 SDL_Window * GFX_SetSDLSurfaceWindow(uint16_t width, uint16_t height) {
+#if defined(PANDORY_DX) && defined(C_SDL2)
+    Pandory_GpuSuspend();   /* the menus, the mapper and message boxes need the window surface */
+#endif
     return GFX_SetSDLWindowMode(width, height, SCREEN_SURFACE);
 }
 
@@ -3235,6 +3252,9 @@ bool GFX_IsModeswitch(void) {
 }
 
 void GFX_RestoreMode(void) {
+#if defined(PANDORY_DX) && defined(C_SDL2)
+    Pandory_UiEnd();   /* the tool or mapper that had the window surface is done */
+#endif
     if (sdl.draw.width == 0 || sdl.draw.height == 0)
         return;
 
@@ -3338,7 +3358,38 @@ void GFX_OpenGLRedrawScreen(void) {
 #endif
 }
 
+#if defined(PANDORY_DX)
+/* DOSBOXX_PROFILE=1: every 120 frame ends, one line on stderr (playbook 9.1). Pauses and menus are ignored. */
+static void Pandory_EndUpdate_impl(const uint16_t *changedLines);
 void GFX_EndUpdate(const uint16_t *changedLines) {
+    static int on = -1;
+    static uint64_t winStart = 0, presentNs = 0, last = 0; static int frames = 0;
+    if (on < 0) {
+        const char *e = getenv("DOSBOXX_PROFILE");
+        on = (e != NULL && e[0] == '1') ? 1 : 0;
+        fprintf(stderr, "profile: %s\n", on ? "on" : "off (set DOSBOXX_PROFILE=1 in the launcher)");
+    }
+    if (!on) { Pandory_EndUpdate_impl(changedLines); return; }
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    Pandory_EndUpdate_impl(changedLines);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    uint64_t a = (uint64_t)t0.tv_sec * 1000000000ull + t0.tv_nsec, b = (uint64_t)t1.tv_sec * 1000000000ull + t1.tv_nsec;
+    if (last != 0 && a - last > 100000000ull) { frames = 0; presentNs = 0; winStart = 0; }   /* a pause or menu: restart */
+    last = a;
+    if (winStart == 0) winStart = a;
+    presentNs += b - a;
+    if (++frames >= 120) {
+        double secs = (double)(b - winStart) / 1e9;
+        fprintf(stderr, "profile: %.1f fps | picture %.2f ms a frame (copy, scale, present) | %.1f ms a frame in all\n",
+                frames / secs, presentNs / 1e6 / frames, secs * 1000.0 / frames);
+        frames = 0; presentNs = 0; winStart = 0;
+    }
+}
+static void Pandory_EndUpdate_impl(const uint16_t *changedLines) {
+#else
+void GFX_EndUpdate(const uint16_t *changedLines) {
+#endif
 #if C_EMSCRIPTEN
     emscripten_sleep(0);
 #endif
@@ -5939,8 +5990,84 @@ bool gfx_in_mapper = false;
 #endif
 
 
+#if defined(PANDORY_DX)
+/* Pandory DX cabinet layer (see pandory_cabinet.h). Mouse-less, usually keyboard-less device:
+ * cabinet buttons become DOS keys / joystick input; Start+Start and Select reach the config tool. */
+# include "pandory_cabinet.h"
+static pandory::Cabinet pandory_cab;
+
+static void Pandory_Send(const SDL_Event &src, const pandory::Out &o) {
+    SDL_Event e = src;
+    e.type = o.down ? SDL_KEYDOWN : SDL_KEYUP;
+    e.key.state = o.down ? SDL_PRESSED : SDL_RELEASED;
+    e.key.repeat = 0;
+    e.key.keysym.scancode = (SDL_Scancode)o.sc;
+    e.key.keysym.sym = (o.sc < pandory::SC_FIRST) ? SDL_GetKeyFromScancode((SDL_Scancode)o.sc) : SDLK_UNKNOWN;
+    e.key.keysym.mod = KMOD_NONE;
+    MAPPER_CheckEvent(&e);
+}
+
+static void Pandory_Act(pandory::Action act) {
+    if (act == pandory::ACT_GUI) {
+        GUI_Run(false);
+    } else if (act == pandory::ACT_QUIT) {
+        /* no confirmation box: there is no mouse to answer it */
+        if (sdl.desktop.fullscreen) GFX_SwitchFullScreen();
+        warn_on_mem_write = true;
+        throw 1;
+    }
+}
+
+/* returns true when the event was consumed */
+static bool Pandory_FilterKey(const SDL_Event &ev) {
+    if (ev.type != SDL_KEYDOWN && ev.type != SDL_KEYUP) return false;
+    pandory::Out out[pandory::Cabinet::MAXOUT];
+    pandory::Action act = pandory::ACT_NONE;
+    int n = pandory_cab.Key((int)ev.key.keysym.scancode, ev.type == SDL_KEYDOWN, SDL_GetTicks(), out, act);
+    {   /* playbook 10.1: the first 40 presses, so a log shows which cabinet key became what */
+        static int logged = 0;
+        if (ev.type == SDL_KEYDOWN && !ev.key.repeat && logged < 40) {
+            logged++;
+            fprintf(stderr, "key: scancode %d (%s) -> %s", (int)ev.key.keysym.scancode, SDL_GetScancodeName(ev.key.keysym.scancode),
+                    n < 0 ? "passed on" : "cabinet layer:");
+            for (int i = 0; i < n; i++) fprintf(stderr, " %d%s", out[i].sc, out[i].down ? "" : "(up)");
+            if (act != pandory::ACT_NONE) fprintf(stderr, " action %s", act == pandory::ACT_GUI ? "config tool" : "quit");
+            fprintf(stderr, "\n");
+        }
+    }
+    if (n < 0) return false;
+    for (int i = 0; i < n; i++) Pandory_Send(ev, out[i]);
+    Pandory_Act(act);
+    return true;
+}
+
+static void Pandory_LogStart(void) {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    fprintf(stderr, "Pandory DX build: SDL %d.%d.%d (%s), cabinet layer on (Scroll Lock or Insert = typing mode)\n",
+            SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_PATCHLEVEL, SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "no video driver yet");
+    fprintf(stderr, "Joystick: %d physical (the cabinet buttons drive emulated joysticks 1 and 2)\n", SDL_NumJoysticks());
+}
+
+static void Pandory_Tick(void) {
+    Pandory_LogStart();
+    pandory::Out out[pandory::Cabinet::MAXOUT];
+    pandory::Action act = pandory::ACT_NONE;
+    int n = pandory_cab.Tick(SDL_GetTicks(), out, act);
+    if (n > 0) {
+        SDL_Event e; memset(&e, 0, sizeof(e));
+        for (int i = 0; i < n; i++) Pandory_Send(e, out[i]);
+    }
+    Pandory_Act(act);
+}
+#endif
+
 void GFX_Events() {
     CheckMapperKeyboardLayout();
+#if defined(PANDORY_DX)
+    Pandory_Tick();
+#endif
 #if defined(C_SDL2) /* SDL 2.x---------------------------------- */
     //Don't poll too often. This can be heavy on the OS, especially Macs.
     //In idle mode 3000-4000 polls are done per second without this check.
@@ -5994,6 +6121,9 @@ void GFX_Events() {
 #endif
 
     while (SDL_PollEvent(&event)) {
+#if defined(PANDORY_DX)
+        if (Pandory_FilterKey(event)) continue;
+#endif
 #if defined(C_SDL2)
         /* SDL2 hack: There seems to be a problem where calling the SetWindowSize function,
            even for the same size, still causes a resize event, and sometimes for no apparent

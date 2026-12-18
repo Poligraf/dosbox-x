@@ -82,6 +82,22 @@
 #include <unordered_map>
 #include <output/output_ttf.h>
 
+#if defined(PANDORY_DX)
+# include "pandory_cabinet.h"
+/* The cabinet has no mouse: while the configuration tool is open, cabinet buttons become
+ * Enter / Esc / Tab / Shift+Tab / cursor keys (see pandory_cabinet.h). */
+static void Pandory_UiEvent(SDL_Event &e) {
+    if (e.type != SDL_KEYDOWN && e.type != SDL_KEYUP) return;
+    bool shift = false;
+    int sc = pandory::Cabinet::UiKey((int)e.key.keysym.scancode, shift);
+    if (!sc) return;
+    e.key.keysym.scancode = (SDL_Scancode)sc;
+    e.key.keysym.sym = SDL_GetKeyFromScancode((SDL_Scancode)sc);
+    e.key.keysym.mod = shift ? KMOD_LSHIFT : KMOD_NONE;
+}
+#endif
+
+
 #ifdef DOSBOXMENU_EXTERNALLY_MANAGED
 static DOSBoxMenu guiMenu, nullMenu;
 #endif
@@ -3715,6 +3731,9 @@ static void UI_Execute(GUI::ScreenSDL *screen) {
     // event loop
     while (running) {
         while (SDL_PollEvent(&event)) {
+#if defined(PANDORY_DX)
+            Pandory_UiEvent(event);
+#endif
             switch (event.type) {
 #if defined(_WIN32) && !defined(HX_DOS)
                 case SDL_SYSWMEVENT : {
@@ -3990,6 +4009,9 @@ static void UI_Select(GUI::ScreenSDL *screen, int select) {
     // event loop
     while (running) {
         while (SDL_PollEvent(&event)) {
+#if defined(PANDORY_DX)
+            Pandory_UiEvent(event);
+#endif
             switch (event.type) {
 #if defined(_WIN32) && !defined(HX_DOS)
                 case SDL_SYSWMEVENT : {
@@ -4107,6 +4129,9 @@ void GUI_Shortcut(int select) {
 
 void GUI_Run(bool pressed) {
     if (pressed || running) return;
+#if defined(PANDORY_DX) && defined(C_SDL2)
+    { extern void Pandory_UiBegin(void); Pandory_UiBegin(); }
+#endif
 
     sel = -1;
 #if defined(USE_TTF)

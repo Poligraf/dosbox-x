@@ -60,6 +60,7 @@
 #include "hardware.h"
 #include "programs.h"
 #include "midi.h"
+#include "../gui/pandory_sdl207.h"
 
 #define MIXER_SSIZE 4
 #define MIXER_VOLSHIFT 13
@@ -1207,6 +1208,10 @@ void MIXER_Init() {
 
         mixer.freq=(unsigned int)obtained.freq;
         mixer.blocksize=obtained.samples;
+#if defined(PANDORY_DX)
+        fprintf(stderr, "audio: opened, device %d Hz, %d channels, %d frames a buffer (%s)\n", (int)obtained.freq, (int)obtained.channels,
+                (int)obtained.samples, SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "?");
+#endif
         TIMER_AddTickHandler(MIXER_Mix);
         if (mixer.sampleaccurate) PIC_AddEvent(MIXER_MixSingle,1000.0 / mixer.freq);
 #ifdef C_SDL2
