@@ -22,6 +22,14 @@ done
 if [ -e "${GAME_DIR}/nolog" ]; then LOG=/dev/null; else LOG="${GAME_DIR}/dosbox-x.log"; fi
 echo "governor: $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null)" > "$LOG"
 echo "stack limit: $(ulimit -s), $(grep -E 'MemAvailable|MemFree' /proc/meminfo 2>/dev/null | head -1)" >> "$LOG"
+
+# Sound (CLAUDE.md 8.1, playbook 6.3): a standalone port is silent on the stock card unless this runs first.
+# SDL's "default" PCM can be busy; the device's SDL honours AUDIODEV.
+[ -x /usr/bin/av_config_hp.sh ] && /usr/bin/av_config_hp.sh --set-playback internal >/dev/null 2>&1
+amixer cset name='Playback Path' 'HP' >/dev/null 2>&1
+AUDIODEV=internal; export AUDIODEV
+HOLD=""; for P in $(fuser /dev/snd/pcmC*p 2>/dev/null); do case "$P" in *[!0-9]*) continue;; esac; HOLD="$HOLD $P($(cat /proc/$P/comm 2>/dev/null))"; done
+echo "audio: AUDIODEV=$AUDIODEV, card held by:${HOLD:- nobody}" >> "$LOG"
 echo "volume: mixer at $(amixer cget name='Master Playback Volume' 2>/dev/null | sed -n 's/.*: values=//p')" >> "$LOG"
 
 # ---------------------------------------------------------------------------------------------------------------
